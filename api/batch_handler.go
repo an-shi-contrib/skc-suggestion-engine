@@ -91,6 +91,7 @@ func getBatchSuggestionsHandler(res http.ResponseWriter, req *http.Request) {
 			model.BatchCardSuggestions[cModel.CardIDs]{
 				NamedMaterials:        make([]model.CardReference, 0),
 				NamedReferences:       make([]model.CardReference, 0),
+				RelevantArchetypes:    make([]string, 0),
 				MaterialArchetypes:    make([]string, 0),
 				ReferencedArchetypes:  make([]string, 0),
 				UnknownResources:      make(cModel.CardIDs, 0),
@@ -130,7 +131,7 @@ func getBatchSuggestions(ctx context.Context, subjects cModel.BatchCardData[cMod
 	uniqueMaterialArchetypes, uniqueReferencedArchetypes := make(map[string]struct{}, 5), make(map[string]struct{}, 5)
 
 	suggestions := model.BatchCardSuggestions[cModel.CardIDs]{
-		UnknownResources:      subjects.UnknownResources,
+		UnknownResources:      append(cModel.CardIDs{}, subjects.UnknownResources...),
 		IntersectingResources: make(cModel.CardIDs, 0, 5),
 		NamedMaterials:        make([]model.CardReference, 0, 5),
 		NamedReferences:       make([]model.CardReference, 0, 5),
@@ -250,15 +251,21 @@ func getBatchSupportHandler(res http.ResponseWriter, req *http.Request) {
 		return
 	} else {
 		subjects := cModel.BatchCardDataFromProto[cModel.CardIDs](cardsProto, cModel.CardIDAsKey)
+		support, err := getBatchSupport(ctx, *subjects, nil)
+		if err != nil {
+			err.HandleServerResponse(res)
+			return
+		}
 		res.WriteHeader(http.StatusOK)
-		if err := json.NewEncoder(res).Encode(getBatchSupport(ctx, *subjects, nil)); err != nil {
+		if err := json.NewEncoder(res).Encode(support); err != nil {
 			logger.Error("Could not encode batch card support response", slog.Any("err", err))
 		}
 		return
 	}
 }
 
-func getBatchSupport(ctx context.Context, requestedCards cModel.BatchCardData[cModel.CardIDs], ccIDs map[string]uint32) model.BatchCardSupport[cModel.CardIDs] {
+func getBatchSupport(ctx context.Context, requestedCards cModel.BatchCardData[cModel.CardIDs],
+	ccIDs map[string]uint32) (model.BatchCardSupport[cModel.CardIDs], *cModel.APIError) {
 	var ccIDsAWG *cUtil.AtomicWaitGroup[ygo.GetCardColorsResponse]
 	if ccIDs == nil {
 		var wg sync.WaitGroup
@@ -270,8 +277,10 @@ func getBatchSupport(ctx context.Context, requestedCards cModel.BatchCardData[cM
 	}
 
 	support := model.BatchCardSupport[cModel.CardIDs]{
+		ReferencedBy:          make([]model.CardReference, 0),
+		MaterialFor:           make([]model.CardReference, 0),
 		IntersectingResources: make(cModel.CardIDs, 0, 5),
-		UnknownResources:      requestedCards.UnknownResources,
+		UnknownResources:      append(cModel.CardIDs{}, requestedCards.UnknownResources...),
 	}
 
 	cardNames := make([]string, len(requestedCards.CardInfo))
@@ -282,7 +291,12 @@ func getBatchSupport(ctx context.Context, requestedCards cModel.BatchCardData[cM
 	}
 
 	if cardRefsProto, err := downstream.YGO.CardService.GetCardsReferencingNameInEffectProto(ctx, cardNames); err != nil {
-		// TODO: error handling
+		cUtil.RetrieveLogger(ctx).Error("Failed to retrieve cards referencing batch subjects", slog.Any("err", err))
+		if ccIDsAWG != nil {
+			// Join the concurrent color lookup before the request ends.
+			ccIDsAWG.Load()
+		}
+		return support, err
 	} else {
 		uniqueReferenceByCardID, uniqueMaterialByCardIDs := make(map[string]*model.CardReference), make(map[string]*model.CardReference)
 		for _, card := range requestedCards.CardInfo {
@@ -306,5 +320,5 @@ func getBatchSupport(ctx context.Context, requestedCards cModel.BatchCardData[cM
 		slices.SortStableFunc(support.ReferencedBy, suggest.SortCardReferences(ccIDs))
 		slices.SortStableFunc(support.MaterialFor, suggest.SortCardReferences(ccIDs))
 	}
-	return support
+	return support, nil
 }

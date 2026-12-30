@@ -91,6 +91,7 @@ Methods `GET`, `POST`, `OPTIONS`; all headers allowed.
   (`validation.HandleValidationErrors`), with human-readable hints from the universal-translator.
 - Handlers deliberately **degrade to empty-but-valid `200` bodies** rather than erroring on empty /
   malformed-but-decodable batch inputs (see §5 batch endpoints).
+- Successful batch suggestion and support responses use `[]` for empty lists, including when `cardIDs` is empty.
 
 ### 2.6 Logging
 Request-scoped structured logging (`log/slog`). Handlers call `cUtil.InitRequest(ctx, apiName, op, …)`
@@ -395,6 +396,8 @@ sequenceDiagram
 
 - `getBatchSupport(ctx, cards, ccIDs)` fetches card colors **concurrently** only when `ccIDs == nil`
   (the standalone endpoint passes `nil`; the product endpoint passes colors it already fetched).
+- If the reference lookup fails, both the batch support and product endpoints log the failure and
+  return the downstream `APIError` with its status code. A successful lookup with no matches returns empty lists.
 - De-dupe / occurrence-merge / `falsePositives` handling mirror the batch-suggestion endpoint.
 
 ---

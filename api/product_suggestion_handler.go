@@ -35,13 +35,18 @@ func getProductSuggestionsHandler(res http.ResponseWriter, req *http.Request) {
 
 	var suggestions model.BatchCardSuggestions[cModel.CardIDs]
 	var support model.BatchCardSupport[cModel.CardIDs]
+	var supportErr *cModel.APIError
 
 	var wg sync.WaitGroup
 	wg.Go(func() {
 		suggestions = getBatchSuggestions(ctx, *cards, relevantArchetypes, ccIDs)
 	})
-	wg.Go(func() { support = getBatchSupport(ctx, *cards, ccIDs) })
+	wg.Go(func() { support, supportErr = getBatchSupport(ctx, *cards, ccIDs) })
 	wg.Wait()
+	if supportErr != nil {
+		supportErr.HandleServerResponse(res)
+		return
+	}
 
 	logger.Info("Successfully retrieved product card suggestions")
 	res.WriteHeader(http.StatusOK)
